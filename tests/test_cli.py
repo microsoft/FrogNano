@@ -186,3 +186,44 @@ def test_run_command_rejects_empty_registry(registry, capsys) -> None:
 
     assert error.value.code == 2
     assert "image registry must be non-empty" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "configured,argument,expected",
+    [
+        ("docker", None, "docker"),
+        ("kubernetes", "docker", "docker"),
+        ("docker", "kubernetes", "kubernetes"),
+    ],
+)
+def test_runtime_selection_and_registry_override(
+    tmp_path, monkeypatch, configured, argument, expected
+) -> None:
+    path = tmp_path / "eval.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "dataset": "swebench_verified",
+                "model": {"name": "model", "base_url": "http://model/v1"},
+                "runtime": configured,
+                "docker": {"image_registry": "docker.example"},
+                "kubernetes": {"image_registry": "kube.example"},
+            }
+        )
+    )
+
+    def run(config):
+        assert config.runtime == expected
+        assert getattr(config, expected).image_registry == "override.example"
+        other = "docker" if expected == "kubernetes" else "kubernetes"
+        assert getattr(config, other).image_registry in {
+            "docker.example",
+            "kube.example",
+        }
+        return {"jobs_failed": 0}
+
+    monkeypatch.setattr("frognano.cli.run_evaluation", run)
+    arguments = ["run", "--config", str(path), "--image-registry", "override.example"]
+    if argument:
+        arguments += ["--runtime", argument]
+    assert main(arguments) == 0

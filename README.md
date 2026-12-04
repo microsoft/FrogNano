@@ -10,8 +10,9 @@ of what it can learn. This training uses no solution trajectories distilled
 from larger models.
 
 This repository provides the Leaf harness and evaluation tooling for running
-coding agents in isolated Kubernetes sandboxes. It supports OpenAI-compatible
-model endpoints and five tools: `Read`, `Write`, `Edit`, `Glob`, and `Bash`.
+coding agents in isolated Kubernetes sandboxes or local Docker containers.
+It supports OpenAI-compatible model endpoints and five tools: `Read`, `Write`,
+`Edit`, `Glob`, and `Bash`.
 
 **[Technical report](https://arxiv.org/abs/2609.07925)** | **[Model weights on Hugging Face](https://huggingface.co/microsoft/FrogNano-4B-2609)**
 
@@ -19,7 +20,8 @@ model endpoints and five tools: `Read`, `Write`, `Edit`, `Glob`, and `Bash`.
 
 - Python 3.12 or newer and Git.
 - A Kubernetes cluster, an existing namespace, and permission to manage pods,
-  execute commands in them, and manage network policies.
+  execute commands in them, and manage network policies; or a local Docker
+  Engine/Docker Desktop installation with a running Linux-container daemon.
 - Pull access to the benchmark container images.
 - An OpenAI-compatible endpoint with reasoning and tool-call parsers configured
   for the model. For Qwen3.5 with SGLang, use `--reasoning-parser qwen3` and
@@ -108,6 +110,51 @@ tokenizer, serving configuration, task images, and evaluation protocol.
 A mirror must contain every referenced image and digest; FrogNano does not
 copy images or fall back to the original registry. Registry credentials belong
 in the Kubernetes pull secret, not in configuration files.
+
+### Local Docker evaluations
+
+No Kubernetes cluster or kubeconfig is needed with `runtime: docker`. Copy a
+preset and reduce its concurrency before running on a workstation:
+
+```bash
+cp frognano/configs/eval/swebench-verified.yaml local-eval.yaml
+```
+
+In the copy, set these top-level values (presets otherwise use 150 workers):
+
+```yaml
+runtime: docker
+num_tasks: 1
+seeds_per_task: 1
+max_workers: 1
+docker:
+  memory_limit: 8Gi
+  start_timeout_sec: 900
+  keep_containers: false
+```
+
+Set the model and output environment variables above, then run:
+
+```bash
+frognano-eval run --config local-eval.yaml
+# Or override a config's backend:
+frognano-eval run --config local-eval.yaml --runtime docker
+```
+
+Each attempt gets its own container, removed on completion or recovery.
+`keep_containers: true` retains the final container for debugging; recovery
+still removes the old container before replay. Setup, Leaf tools, patch capture,
+and Harbor/PatchEval grading use the same code paths as Kubernetes. Tasks marked
+`no-network` are disconnected from all container networks after setup and before
+agent execution; verifier recreation reapplies the verifier's network mode.
+
+Authenticate private image pulls with `docker login`. Use `docker.image_registry`
+or `--image-registry` for a mirror; Kubernetes-only settings are ignored.
+`docker.memory_limit` overrides task memory limits, and task CPU limits apply
+unless explicitly unset. A Docker-compatible CLI can be selected with
+`docker.executable` (for example `podman`); use Linux containers on Windows/WSL 2.
+Local containers execute benchmark code on your machine, so use a dedicated
+evaluation host for untrusted tasks.
 
 ### Custom configurations
 

@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from frognano.config import EvalConfig, KubernetesConfig, ModelConfig, load_config
+from frognano.config import (
+    DockerConfig,
+    EvalConfig,
+    KubernetesConfig,
+    ModelConfig,
+    load_config,
+)
 from frognano.datasets import _DATASETS
 from frognano.datasets.patch_eval_verified import SOURCE as PATCH_EVAL_VERIFIED_SOURCE
 
@@ -46,6 +52,47 @@ kubernetes:
     assert config.resume is True
     assert config.resume_retry_error_contains is None
     assert config.max_workers_per_seed is None
+    assert config.runtime == "kubernetes"
+
+
+def test_config_accepts_docker_without_kubernetes_settings() -> None:
+    config = EvalConfig.from_dict(
+        {
+            "dataset": "swebench_verified",
+            "model": {"name": "model", "base_url": "http://model/v1"},
+            "runtime": "docker",
+            "docker": {
+                "executable": "podman",
+                "image_registry": "registry.example/mirror",
+                "memory_limit": "4Gi",
+                "start_timeout_sec": 120,
+                "keep_containers": True,
+            },
+        }
+    )
+    assert config.runtime == "docker"
+    assert config.docker.executable == "podman"
+    assert config.docker.image_registry == "registry.example/mirror"
+    assert config.docker.memory_limit == "4Gi"
+    assert config.docker.start_timeout_sec == 120
+    assert config.docker.keep_containers is True
+
+
+def test_config_rejects_unknown_runtime() -> None:
+    with pytest.raises(ValueError, match="runtime must be"):
+        EvalConfig.from_dict(
+            {
+                "dataset": "swebench_verified",
+                "model": {"name": "model", "base_url": "http://model/v1"},
+                "runtime": "unknown",
+            }
+        )
+
+
+@pytest.mark.parametrize("settings", [{"executable": " "}, {"start_timeout_sec": 0}])
+def test_config_rejects_invalid_docker_settings(settings) -> None:
+    with pytest.raises(ValueError, match="docker\\."):
+        DockerConfig.from_dict(settings)
 
 
 def test_model_config_defaults_to_8192_completion_tokens() -> None:

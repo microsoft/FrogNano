@@ -19,7 +19,7 @@ from frognano.datasets import load_dataset
 from frognano.datasets.harbor import apply_image_digest_lock
 from frognano.harness.leaf import LeafAgent, LeafConfig
 from frognano.harness.leaf.environment import LeafEnvironment
-from frognano.runtimes import KubernetesTaskRuntime
+from frognano.runtimes import DockerTaskRuntime, KubernetesTaskRuntime
 from frognano.wandb import WandbTracker
 
 logger = logging.getLogger(__name__)
@@ -40,7 +40,11 @@ def run_evaluation(config: EvalConfig) -> dict[str, Any]:
     tasks = load_dataset(
         config.dataset,
         cache_dir=config.cache_dir,
-        image_registry=config.kubernetes.image_registry,
+        image_registry=(
+            config.docker.image_registry
+            if config.runtime == "docker"
+            else config.kubernetes.image_registry
+        ),
         task_ids=config.task_ids,
         limit=None,
     )
@@ -198,11 +202,13 @@ def _run_job(
                 else int(task["agent_timeout_sec"])
             )
             run_id = f"{seed}-{attempt}-{uuid.uuid4().hex[:6]}"
-            runtime = KubernetesTaskRuntime(
-                {**task, "agent_timeout_sec": max_total_time},
-                config.kubernetes,
-                run_id=run_id,
-            )
+            runtime_task = {**task, "agent_timeout_sec": max_total_time}
+            if config.runtime == "docker":
+                runtime = DockerTaskRuntime(runtime_task, config.docker, run_id=run_id)
+            else:
+                runtime = KubernetesTaskRuntime(
+                    runtime_task, config.kubernetes, run_id=run_id
+                )
             environment = LeafEnvironment(runtime)
             agent = LeafAgent(
                 LeafConfig(
