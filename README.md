@@ -10,16 +10,18 @@ of what it can learn. This training uses no solution trajectories distilled
 from larger models.
 
 This repository provides the Leaf harness and evaluation tooling for running
-coding agents in isolated Kubernetes sandboxes. It supports OpenAI-compatible
-model endpoints and five tools: `Read`, `Write`, `Edit`, `Glob`, and `Bash`.
+coding agents in isolated Kubernetes or local Docker sandboxes. It supports
+OpenAI-compatible model endpoints and five tools: `Read`, `Write`, `Edit`, `Glob`,
+and `Bash`.
 
 **[Technical report](https://arxiv.org/abs/2609.07925)** | **[Model weights on Hugging Face](https://huggingface.co/microsoft/FrogNano-4B-2609)**
 
 ## Requirements
 
 - Python 3.12 or newer and Git.
-- A Kubernetes cluster, an existing namespace, and permission to manage pods,
-  execute commands in them, and manage network policies.
+- Either a Kubernetes cluster with an existing namespace and permission to
+  manage pods, execute commands, and manage network policies; or a local Docker
+  daemon configured for Linux containers.
 - Pull access to the benchmark container images.
 - An OpenAI-compatible endpoint with reasoning and tool-call parsers configured
   for the model. For Qwen3.5 with SGLang, use `--reasoning-parser qwen3` and
@@ -124,6 +126,57 @@ For a one-task smoke run, set `num_tasks: 1`, `seeds_per_task: 1`, and
 Set `max_workers_per_seed` for separate per-seed pools; their combined capacity
 must not exceed `max_workers`. An `image_digest_lock` JSON file can pin task
 images using an `images` list of `task_id`/`digest` pairs.
+
+### Local Docker evaluations
+
+Kubernetes is the default runtime. To use a local Docker Engine or Docker
+Desktop Linux daemon instead, run the evaluator from Linux, macOS, or WSL 2
+with the `docker` CLI available and permission to use the daemon. No Kubernetes
+credentials are needed.
+
+Copy a preset and reduce `num_tasks`, `seeds_per_task`, and `max_workers` to
+fit your workstation, starting with 1 for each:
+
+```bash
+cp frognano/configs/eval/swebench-verified.yaml eval-local.yaml
+# Edit eval-local.yaml before running.
+frognano-eval run --config eval-local.yaml --runtime docker
+```
+
+Alternatively, set `runtime: docker` in the YAML. Optional local settings:
+
+```yaml
+runtime: docker
+docker:
+  executable: docker
+  start_timeout_sec: 900
+  memory_limit: 8Gi
+  keep_containers: false
+```
+
+Each attempt uses a separate container with no host-directory mounts. The same
+Leaf tools, image-digest locks, patch capture, recovery, and Harbor/PatchEval
+grading are used by both runtimes. Task CPU and memory limits are applied;
+`docker.memory_limit` overrides task memory, while task storage requests and
+Kubernetes-specific settings do not apply. Docker requires enough local disk
+space for benchmark images and writable container layers.
+
+Use `docker login` for private registries. Set `docker.image_registry` or pass
+`--image-registry` to select an image mirror; the CLI flag overrides the
+selected runtime's registry. `kubernetes.image_registry` and Kubernetes pull
+secrets are not used by Docker.
+
+For `no-network` tasks, all container networks are disconnected after setup,
+and again before grading when required. Containers are removed after each
+attempt unless `keep_containers: true`; recovery always removes the previous
+container before replay. Kept containers remain running and consume resources;
+remove them explicitly with `docker rm -f <container-name>`.
+
+The Docker tests use a fake CLI and optionally a real daemon. To enable the
+integration cases, pull `python:3.12-slim` before running
+`pytest tests/test_docker.py --no-cov`, or set `FROGNANO_TEST_DOCKER_IMAGE` to a
+local image with Bash, GNU coreutils, and Python 3.6 or newer. Tests never pull
+images automatically.
 
 ## Results and recovery
 

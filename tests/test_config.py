@@ -3,7 +3,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from frognano.config import EvalConfig, KubernetesConfig, ModelConfig, load_config
+from frognano.config import (
+    DockerConfig,
+    EvalConfig,
+    KubernetesConfig,
+    ModelConfig,
+    load_config,
+)
 from frognano.datasets import _DATASETS
 from frognano.datasets.patch_eval_verified import SOURCE as PATCH_EVAL_VERIFIED_SOURCE
 
@@ -46,6 +52,57 @@ kubernetes:
     assert config.resume is True
     assert config.resume_retry_error_contains is None
     assert config.max_workers_per_seed is None
+    assert config.runtime == "kubernetes"
+
+
+def test_load_docker_config(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("LOCAL_REGISTRY", "localhost:5000/mirror/")
+    path = tmp_path / "eval.yaml"
+    path.write_text(
+        """
+dataset: swebench_verified
+runtime: docker
+model:
+  name: model
+  base_url: http://localhost:8000/v1
+docker:
+  executable: docker-local
+  image_registry: ${LOCAL_REGISTRY}
+  memory_limit: 4Gi
+  start_timeout_sec: 120
+  keep_containers: true
+""",
+        encoding="utf-8",
+    )
+
+    config = load_config(path)
+
+    assert config.runtime == "docker"
+    assert config.docker == DockerConfig(
+        executable="docker-local",
+        image_registry="localhost:5000/mirror",
+        memory_limit="4Gi",
+        start_timeout_sec=120,
+        keep_containers=True,
+    )
+
+
+@pytest.mark.parametrize("runtime", ["local", "", None])
+def test_config_rejects_unknown_runtime(runtime) -> None:
+    with pytest.raises(ValueError, match="runtime must be"):
+        EvalConfig.from_dict(
+            {
+                "dataset": "swebench_verified",
+                "runtime": runtime,
+                "model": {"name": "model", "base_url": "http://localhost/v1"},
+            }
+        )
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_docker_config_rejects_nonpositive_start_timeout(timeout) -> None:
+    with pytest.raises(ValueError, match="docker.start_timeout_sec must be positive"):
+        DockerConfig.from_dict({"start_timeout_sec": timeout})
 
 
 def test_model_config_defaults_to_8192_completion_tokens() -> None:

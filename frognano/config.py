@@ -106,6 +106,32 @@ class KubernetesConfig:
 
 
 @dataclass(frozen=True)
+class DockerConfig:
+    executable: str = "docker"
+    image_registry: str | None = None
+    memory_limit: str | None = None
+    start_timeout_sec: int = 900
+    keep_containers: bool = False
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "DockerConfig":
+        config = cls(
+            executable=str(value.get("executable") or "docker"),
+            image_registry=(
+                str(value["image_registry"]).rstrip("/")
+                if value.get("image_registry")
+                else None
+            ),
+            memory_limit=_optional_string(value.get("memory_limit")),
+            start_timeout_sec=int(value.get("start_timeout_sec", 900)),
+            keep_containers=bool(value.get("keep_containers", False)),
+        )
+        if config.start_timeout_sec <= 0:
+            raise ValueError("docker.start_timeout_sec must be positive")
+        return config
+
+
+@dataclass(frozen=True)
 class WandbConfig:
     entity: str
     project: str
@@ -155,6 +181,8 @@ class EvalConfig:
     resume_retry_error_contains: str | None = None
     cache_dir: Path = Path("~/.cache/frognano/harbor").expanduser()
     wandb: WandbConfig | None = None
+    runtime: str = "kubernetes"
+    docker: DockerConfig = field(default_factory=DockerConfig)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "EvalConfig":
@@ -176,6 +204,8 @@ class EvalConfig:
             output_dir=Path(str(value.get("output_dir") or "eval-results")),
             model=ModelConfig.from_dict(dict(value.get("model") or {})),
             kubernetes=KubernetesConfig.from_dict(dict(value.get("kubernetes") or {})),
+            runtime=str(value.get("runtime", "kubernetes")),
+            docker=DockerConfig.from_dict(dict(value.get("docker") or {})),
             image_digest_lock=(
                 _resolve_image_digest_lock(str(value["image_digest_lock"]))
                 if value.get("image_digest_lock")
@@ -202,6 +232,8 @@ class EvalConfig:
                 WandbConfig.from_dict(dict(wandb)) if isinstance(wandb, dict) else None
             ),
         )
+        if config.runtime not in {"kubernetes", "docker"}:
+            raise ValueError("runtime must be 'kubernetes' or 'docker'")
         for name in (
             "seeds_per_task",
             "max_workers",

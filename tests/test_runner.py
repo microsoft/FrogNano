@@ -61,7 +61,10 @@ def test_run_evaluation_writes_results_and_summary(tmp_path, monkeypatch) -> Non
     assert len((tmp_path / "results.jsonl").read_text().splitlines()) == 2
 
 
-def test_run_evaluation_applies_image_digest_lock(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("runtime", ["kubernetes", "docker"])
+def test_run_evaluation_applies_image_digest_lock(
+    tmp_path, monkeypatch, runtime
+) -> None:
     digest = "sha256:" + ("a" * 64)
     lock = tmp_path / "images.json"
     lock.write_text(
@@ -72,8 +75,9 @@ def test_run_evaluation_applies_image_digest_lock(tmp_path, monkeypatch) -> None
     registry = "registry.test:5000/mirror"
     config = replace(
         base_config,
+        runtime=runtime,
         image_digest_lock=lock,
-        kubernetes=replace(base_config.kubernetes, image_registry=registry),
+        **{runtime: replace(getattr(base_config, runtime), image_registry=registry)},
     )
     tasks = [{"instance_id": "task-a", "docker_image": f"{registry}/example:latest"}]
     monkeypatch.setenv("TEST_MODEL_KEY", "secret")
@@ -101,7 +105,8 @@ def test_run_evaluation_applies_image_digest_lock(tmp_path, monkeypatch) -> None
     assert tasks[0]["docker_image"] == f"{registry}/example:latest"
     saved_config = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
     assert saved_config["image_digest_lock"] == str(lock)
-    assert saved_config["kubernetes"]["image_registry"] == registry
+    assert saved_config[runtime]["image_registry"] == registry
+    assert saved_config["runtime"] == runtime
 
 
 def test_run_evaluation_resumes_completed_jobs(tmp_path, monkeypatch) -> None:
@@ -457,10 +462,11 @@ def test_run_evaluation_uses_latest_result_and_total_denominator(
 
 
 @pytest.mark.parametrize("time_budget", [None, 3000, 10800])
+@pytest.mark.parametrize("backend", ["kubernetes", "docker"])
 def test_run_job_retries_then_writes_trajectory(
-    tmp_path, monkeypatch, time_budget
+    tmp_path, monkeypatch, time_budget, backend
 ) -> None:
-    config = replace(_config(tmp_path), max_total_time_sec=time_budget)
+    config = replace(_config(tmp_path), max_total_time_sec=time_budget, runtime=backend)
     task = {
         "instance_id": "task-a",
         "agent_timeout_sec": 300,
@@ -470,8 +476,9 @@ def test_run_job_retries_then_writes_trajectory(
     attempts = []
 
     class Runtime:
-        def __init__(self, task, config, *, run_id):
+        def __init__(self, task, runtime_config, *, run_id):
             assert task["agent_timeout_sec"] == expected_timeout
+            assert runtime_config is getattr(config, backend)
             attempts.append(run_id)
             if len(attempts) == 1:
                 raise RuntimeError("transient")
@@ -501,7 +508,11 @@ def test_run_job_retries_then_writes_trajectory(
                 "output_patch": "diff",
             }
 
-    monkeypatch.setattr(runner, "KubernetesTaskRuntime", Runtime)
+    monkeypatch.setattr(
+        runner,
+        "DockerTaskRuntime" if backend == "docker" else "KubernetesTaskRuntime",
+        Runtime,
+    )
     monkeypatch.setattr(runner, "LeafEnvironment", lambda runtime: runtime)
     monkeypatch.setattr(runner, "LeafAgent", Agent)
 

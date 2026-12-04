@@ -35,8 +35,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=_parse_image_registry,
         help=(
             "Registry prefix for all task images, replacing any source registry "
-            "(overrides kubernetes.image_registry)"
+            "(overrides the selected runtime's image_registry)"
         ),
+    )
+    run.add_argument(
+        "--runtime",
+        choices=["kubernetes", "docker"],
+        help="Task execution backend (overrides runtime in the config)",
     )
     inspect = subparsers.add_parser("dataset", help="Show a registered dataset source")
     inspect.add_argument("name")
@@ -59,11 +64,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(source.__dict__, indent=2))
         return 0
     config = load_config(args.config)
+    if args.runtime is not None:
+        config = replace(config, runtime=args.runtime)
     if args.image_registry is not None:
-        config = replace(
-            config,
-            kubernetes=replace(config.kubernetes, image_registry=args.image_registry),
-        )
+        if config.runtime == "docker":
+            config = replace(
+                config,
+                docker=replace(config.docker, image_registry=args.image_registry),
+            )
+        else:
+            config = replace(
+                config,
+                kubernetes=replace(
+                    config.kubernetes, image_registry=args.image_registry
+                ),
+            )
     summary = run_evaluation(config)
     print(json.dumps(summary, indent=2))
     return 0 if summary["jobs_failed"] == 0 else 1
