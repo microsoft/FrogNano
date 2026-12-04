@@ -106,6 +106,31 @@ class KubernetesConfig:
 
 
 @dataclass(frozen=True)
+class DockerConfig:
+    executable: str = "docker"
+    image_registry: str | None = None
+    memory_limit: str | None = None
+    start_timeout_sec: int = 900
+    keep_containers: bool = False
+
+    @classmethod
+    def from_dict(cls, value: dict[str, Any]) -> "DockerConfig":
+        executable = str(value.get("executable", "docker")).strip()
+        if not executable:
+            raise ValueError("docker.executable must be non-empty")
+        timeout = int(value.get("start_timeout_sec", 900))
+        if timeout <= 0:
+            raise ValueError("docker.start_timeout_sec must be positive")
+        return cls(
+            executable=executable,
+            image_registry=_optional_string(value.get("image_registry")),
+            memory_limit=_optional_string(value.get("memory_limit")),
+            start_timeout_sec=timeout,
+            keep_containers=bool(value.get("keep_containers", False)),
+        )
+
+
+@dataclass(frozen=True)
 class WandbConfig:
     entity: str
     project: str
@@ -155,12 +180,17 @@ class EvalConfig:
     resume_retry_error_contains: str | None = None
     cache_dir: Path = Path("~/.cache/frognano/harbor").expanduser()
     wandb: WandbConfig | None = None
+    runtime: str = "kubernetes"
+    docker: DockerConfig = field(default_factory=DockerConfig)
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> "EvalConfig":
         dataset = str(value.get("dataset") or "").strip()
         if not dataset:
             raise ValueError("dataset is required")
+        runtime = str(value.get("runtime", "kubernetes"))
+        if runtime not in {"kubernetes", "docker"}:
+            raise ValueError("runtime must be 'kubernetes' or 'docker'")
         num_tasks = value.get("num_tasks")
         max_workers_per_seed = value.get("max_workers_per_seed")
         max_total_time = value.get("max_total_time_sec")
@@ -201,6 +231,8 @@ class EvalConfig:
             wandb=(
                 WandbConfig.from_dict(dict(wandb)) if isinstance(wandb, dict) else None
             ),
+            runtime=runtime,
+            docker=DockerConfig.from_dict(dict(value.get("docker") or {})),
         )
         for name in (
             "seeds_per_task",
